@@ -1,4 +1,4 @@
-"""T2: Tests for DatabaseSettings — pydantic-settings with driver selection and URL building."""
+"""T2+T3: Tests for DatabaseSettings, DatabaseDriver, and ConnectionPoolSettings."""
 
 import os
 from unittest.mock import patch
@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import ValidationError
 
-from db_common.settings import DatabaseSettings
+from db_common.settings import ConnectionPoolSettings, DatabaseDriver, DatabaseSettings
 
 
 # ---------------------------------------------------------------------------
@@ -164,3 +164,65 @@ class TestValidationErrors:
         assert settings.driver == "sqlite"
         url = settings.get_url()
         assert str(url) == "sqlite:///:memory:"
+
+
+# ===================================================================
+# T3: DatabaseDriver enum
+# ===================================================================
+
+class TestDatabaseDriver:
+    """DatabaseDriver enum — values and sync driver string resolution."""
+
+    def test_enum_has_postgresql_psycopg(self):
+        assert DatabaseDriver.POSTGRESQL_PSYCOPG.value == "postgresql+psycopg"
+
+    def test_enum_has_mysql_mysqlclient(self):
+        assert DatabaseDriver.MYSQL_MYSQLCLIENT.value == "mysql+mysqldb"
+
+    def test_enum_has_mysql_pymysql(self):
+        assert DatabaseDriver.MYSQL_PYMYSQL.value == "mysql+pymysql"
+
+    def test_enum_has_sqlite(self):
+        assert DatabaseDriver.SQLITE.value == "sqlite"
+
+    def test_postgresql_psycopg_sync_driver_string(self):
+        assert DatabaseDriver.POSTGRESQL_PSYCOPG.sync_driver == "postgresql+psycopg"
+
+    def test_mysql_mysqlclient_sync_driver_string(self):
+        assert DatabaseDriver.MYSQL_MYSQLCLIENT.sync_driver == "mysql+mysqldb"
+
+    def test_mysql_pymysql_sync_driver_string(self):
+        assert DatabaseDriver.MYSQL_PYMYSQL.sync_driver == "mysql+pymysql"
+
+    def test_sqlite_sync_driver_string(self):
+        assert DatabaseDriver.SQLITE.sync_driver == "sqlite"
+
+    def test_all_variants_covered(self):
+        """Ensure no enum members are missing from tests."""
+        expected = {"POSTGRESQL_PSYCOPG", "MYSQL_MYSQLCLIENT", "MYSQL_PYMYSQL", "SQLITE"}
+        actual = {m.name for m in DatabaseDriver}
+        assert actual == expected
+
+
+# ===================================================================
+# T3: ConnectionPoolSettings
+# ===================================================================
+
+class TestConnectionPoolSettings:
+    """ConnectionPoolSettings — pool configuration model."""
+
+    def test_defaults(self):
+        pool = ConnectionPoolSettings()
+        assert pool.pool_size == 5
+        assert pool.max_overflow == 10
+        assert pool.pool_recycle == 3600
+        assert pool.pool_pre_ping is True
+
+    def test_custom_values(self):
+        pool = ConnectionPoolSettings(
+            pool_size=20, max_overflow=30, pool_recycle=1800, pool_pre_ping=False
+        )
+        assert pool.pool_size == 20
+        assert pool.max_overflow == 30
+        assert pool.pool_recycle == 1800
+        assert pool.pool_pre_ping is False

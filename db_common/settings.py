@@ -1,8 +1,38 @@
-"""DatabaseSettings — pydantic-settings model for database connection configuration."""
+"""DatabaseSettings, DatabaseDriver enum, and ConnectionPoolSettings."""
 
-from pydantic import Field, field_validator
+from enum import StrEnum
+
+from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
+
+
+class DatabaseDriver(StrEnum):
+    """Supported SQLAlchemy database drivers (sync).
+
+    Each member's value is the SQLAlchemy driver string.
+    Use the ``sync_driver`` property (which just returns ``self.value``)
+    when resolving the driver for engine creation.
+    """
+
+    POSTGRESQL_PSYCOPG = "postgresql+psycopg"
+    MYSQL_MYSQLCLIENT = "mysql+mysqldb"
+    MYSQL_PYMYSQL = "mysql+pymysql"
+    SQLITE = "sqlite"
+
+    @property
+    def sync_driver(self) -> str:
+        """Return the SQLAlchemy sync driver string for this backend."""
+        return self.value
+
+
+class ConnectionPoolSettings(BaseModel):
+    """Connection-pool configuration (pure pydantic model — no env reading)."""
+
+    pool_size: int = Field(default=5, description="Connection pool size.")
+    max_overflow: int = Field(default=10, description="Max overflow connections beyond pool_size.")
+    pool_recycle: int = Field(default=3600, description="Recycle connections after this many seconds.")
+    pool_pre_ping: bool = Field(default=True, description="Test connections before checkout.")
 
 
 class DatabaseSettings(BaseSettings):
