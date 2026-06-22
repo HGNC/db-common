@@ -65,6 +65,12 @@ class DatabaseSettings(BaseSettings):
     pool_recycle: int = Field(default=3600, description="Recycle connections after this many seconds.")
     pool_pre_ping: bool = Field(default=True, description="Test connections before checkout.")
 
+    # -- Charset / collation (MySQL connect-time) ----------------------------
+    charset: str = Field(default="utf8mb4", description="Connection charset enforced at connect time (MySQL only).")
+    collation: str | None = Field(
+        default=None, description="Optional connection collation enforced at connect time (MySQL only)."
+    )
+
     # -- Validation ----------------------------------------------------------
 
     @field_validator("host", "username", "password", "database", mode="after")

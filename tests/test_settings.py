@@ -132,6 +132,71 @@ class TestPoolSettings:
 
 
 # ===================================================================
+# T1: charset / collation fields (MySQL connect-time enforcement config)
+# ===================================================================
+
+class TestCharset:
+    """charset (default utf8mb4) + optional collation on DatabaseSettings.
+
+    These are connection-time enforcement knobs for MySQL; they must NOT leak
+    into get_url() (enforcement happens via a connect-event listener in T2).
+    """
+
+    def test_charset_default_is_utf8mb4(self):
+        settings = DatabaseSettings(driver="sqlite")
+        assert settings.charset == "utf8mb4"
+
+    def test_collation_default_is_none(self):
+        settings = DatabaseSettings(driver="sqlite")
+        assert settings.collation is None
+
+    def test_charset_override_via_constructor_round_trips(self):
+        settings = _make_settings(charset="latin1")
+        assert settings.charset == "latin1"
+
+    def test_collation_override_via_constructor_round_trips(self):
+        settings = _make_settings(collation="utf8mb4_unicode_ci")
+        assert settings.collation == "utf8mb4_unicode_ci"
+
+    def test_charset_env_override_default_prefix(self):
+        with patch.dict(os.environ, {"DB_CHARSET": "latin1"}):
+            settings = DatabaseSettings(driver="sqlite")
+            assert settings.charset == "latin1"
+
+    def test_collation_env_override_default_prefix(self):
+        with patch.dict(os.environ, {"DB_COLLATION": "utf8mb4_unicode_ci"}):
+            settings = DatabaseSettings(driver="sqlite")
+            assert settings.collation == "utf8mb4_unicode_ci"
+
+    def test_charset_env_override_custom_prefix(self):
+        with patch.dict(os.environ, {"MYAPP_CHARSET": "latin1"}):
+            settings = DatabaseSettings(driver="sqlite", _env_prefix="MYAPP_")
+            assert settings.charset == "latin1"
+
+    def test_collation_env_override_custom_prefix(self):
+        with patch.dict(os.environ, {"MYAPP_COLLATION": "latin1_swedish_ci"}):
+            settings = DatabaseSettings(driver="sqlite", _env_prefix="MYAPP_")
+            assert settings.collation == "latin1_swedish_ci"
+
+    def test_mysql_url_does_not_include_charset_query_param(self):
+        """Regression: charset is connect-time, not a URL query param —
+        get_url() output must stay byte-for-byte unchanged."""
+        settings = _make_settings(
+            driver="mysql+pymysql",
+            host="db.example.com",
+            port=3306,
+            username="root",
+            password="secret",
+            database="mydb",
+            charset="utf8mb4",
+            collation="utf8mb4_unicode_ci",
+        )
+        url_str = settings.get_url().render_as_string(hide_password=False)
+        assert "charset=" not in url_str
+        assert "collation=" not in url_str
+
+
+# ===================================================================
 # Test: validation errors on missing required fields for non-SQLite
 # ===================================================================
 
