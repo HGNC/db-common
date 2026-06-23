@@ -1,6 +1,7 @@
 """EngineFactory — thread-safe singleton engine creation from DatabaseSettings."""
 
 import threading
+from typing import Any
 
 from sqlalchemy import create_engine, StaticPool, event
 from sqlalchemy.engine import Engine
@@ -8,12 +9,15 @@ from sqlalchemy.engine import Engine
 from db_common.settings import DatabaseSettings
 
 
-def _set_connection_charset(dbapi_connection, charset: str, collation: str | None = None) -> None:
+def _set_connection_charset(dbapi_connection: Any, charset: str, collation: str | None = None) -> None:
     """Run ``SET NAMES <charset>`` (optionally ``COLLATE <collation>``) on a raw
     DBAPI connection.
 
     Called from a SQLAlchemy ``connect`` event listener so it runs once per
     physical DBAPI connection (covering pooled connections). MySQL-specific.
+
+    ``dbapi_connection`` is the raw PEP 249 connection handed to the listener;
+    SQLAlchemy exposes no typed abstraction for it, so it is typed ``Any``.
     """
     statement = f"SET NAMES {charset}"
     if collation is not None:
@@ -62,7 +66,7 @@ class EngineFactory:
     def _create_engine(self) -> Engine:
         """Build a new :class:`~sqlalchemy.engine.Engine` from the settings."""
         url = self._settings.get_url()
-        kwargs: dict = {}
+        kwargs: dict[str, Any] = {}
 
         if self._settings.driver == "sqlite":
             # SQLite in-memory needs StaticPool so the same connection is
@@ -82,7 +86,7 @@ class EngineFactory:
         if self._settings.driver.startswith("mysql"):
 
             @event.listens_for(engine, "connect")
-            def _on_connect(dbapi_connection, connection_record):
+            def _on_connect(dbapi_connection: Any, connection_record: Any) -> None:
                 _set_connection_charset(
                     dbapi_connection,
                     self._settings.charset,

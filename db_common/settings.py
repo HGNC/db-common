@@ -3,7 +3,7 @@
 import re
 from enum import StrEnum
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -84,7 +84,7 @@ class DatabaseSettings(BaseSettings):
 
     @field_validator("host", "username", "password", "database", mode="after")
     @classmethod
-    def _require_for_non_sqlite(cls, v: str | None, info) -> str | None:
+    def _require_for_non_sqlite(cls, v: str | None, info: ValidationInfo) -> str | None:
         """Non-SQLite drivers must supply host, username, password, and database."""
         if v is None and info.data.get("driver") != "sqlite":
             raise ValueError(f"{info.field_name} is required for non-SQLite drivers")

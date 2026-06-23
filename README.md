@@ -28,6 +28,14 @@ Runtime driver packages (`psycopg`, `mysqlclient`/`pymysql`, ...) are
 **consumer** dependencies — `db-common` never imports them, so you only pay
 for the driver you actually use.
 
+db-common ships a PEP 561 `py.typed` marker, so consumers type-checking against
+it see its real (fully-annotated) types rather than `Any`. The library itself
+passes `mypy --strict`:
+
+```bash
+uv run mypy db_common/   # 0 errors under strict = true
+```
+
 ## Quick start
 
 ```python
@@ -112,6 +120,8 @@ export DB_PORT="3306"
 export DB_USERNAME="app"
 export DB_PASSWORD="s3cret"
 export DB_DATABASE="appdb"
+export DB_CHARSET="utf8mb4"                  # MySQL-only: enforced at connect via SET NAMES
+# export DB_COLLATION="utf8mb4_0900_ai_ci"   # MySQL-only: optional; appended as COLLATE <name>
 ```
 
 ```python
@@ -127,6 +137,32 @@ settings = DatabaseSettings(_env_prefix="ENSEMBL_")   # reads ENSEMBL_*
 > driver and raise a `pydantic.ValidationError` if omitted. SQLite needs none of
 > them — `DatabaseSettings(driver="sqlite")` is valid on its own and builds the
 > in-memory URL `sqlite:///:memory:`.
+
+### Charset & collation (MySQL only)
+
+`charset` (default `utf8mb4`) and `collation` (default `None`) configure the
+**connection** charset enforced at connect time on MySQL — they are **not** part
+of `get_url()` (enforcement happens via a `connect`-event listener, see
+`EngineFactory`). They are read from the environment as `DB_CHARSET` /
+`DB_COLLATION` (or `<PREFIX>_CHARSET` / `<PREFIX>_COLLATION` with a custom
+prefix), or set on the constructor:
+
+```python
+settings = DatabaseSettings(
+    driver="mysql+pymysql",
+    host="db.example.com",
+    port=3306,
+    username="app",
+    password="s3cret",
+    database="appdb",
+    charset="utf8mb4",
+    collation="utf8mb4_0900_ai_ci",  # optional
+)
+```
+
+These fields are ignored for PostgreSQL and SQLite drivers. Values are
+restricted to the identifier alphabet (letters, digits, underscores) at
+config-load time, since they are interpolated into the `SET NAMES` statement.
 
 ## Engine factory — `EngineFactory`
 
@@ -155,6 +191,14 @@ Pool behaviour:
   `pool_pre_ping=True`.
 - **SQLite** → `StaticPool` with `check_same_thread=False`, so the in-memory
   database is shared across threads/sessions (ideal for tests).
+
+> **Behavior change (v0.2.0).** MySQL connections now enforce the configured
+> `charset` (default `utf8mb4`) at connect time: a `connect`-event listener
+> runs `SET NAMES <charset>` (and, when `collation` is set, ` … COLLATE
+> <collation>`) on every physical DBAPI connection — so pooled connections are
+> covered too. PostgreSQL and SQLite register no charset listener (the field is
+> simply ignored for them). Previously db-common set no charset and relied on
+> the server default.
 
 ## Session management — `SessionFactory`
 
@@ -302,8 +346,9 @@ assert health_check(engine) is True
 
 ```bash
 cd db_common
-uv sync                                    # install dev extras (pytest, ruff, …)
+uv sync                                    # install dev extras (pytest, ruff, mypy, …)
 uv run pytest                              # full suite
 uv run pytest tests/test_session.py -v     # one module
 uv run ruff check .                        # lint
+uv run mypy db_common/                     # type-check the library (strict)
 ```
