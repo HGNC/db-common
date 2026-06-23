@@ -1,10 +1,19 @@
 """DatabaseSettings, DatabaseDriver enum, and ConnectionPoolSettings."""
 
+import re
 from enum import StrEnum
 
 from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
+
+
+# MySQL charset/collation names are plain identifiers (e.g. utf8mb4,
+# utf8mb4_0900_ai_ci). These values are interpolated into `SET NAMES` because
+# MySQL DBAPIs do not bind the charset/collation name as a SQL parameter, so we
+# restrict them to the identifier alphabet and reject anything else at
+# config-load time rather than letting it reach the server as a syntax error.
+_CHARSET_IDENTIFIER_RE = re.compile(r"[A-Za-z0-9_]+")
 
 
 class DatabaseDriver(StrEnum):
@@ -79,6 +88,22 @@ class DatabaseSettings(BaseSettings):
         """Non-SQLite drivers must supply host, username, password, and database."""
         if v is None and info.data.get("driver") != "sqlite":
             raise ValueError(f"{info.field_name} is required for non-SQLite drivers")
+        return v
+
+    @field_validator("charset", "collation", mode="after")
+    @classmethod
+    def _validate_charset_identifier(cls, v: str | None) -> str | None:
+        """Restrict charset/collation to the MySQL identifier alphabet.
+
+        These values are interpolated into ``SET NAMES`` (MySQL DBAPIs do not
+        parameter-bind the charset/collation name), so a non-identifier value
+        is rejected here rather than reaching the server as an opaque syntax
+        error at connect time.
+        """
+        if v is None:
+            return v
+        if not _CHARSET_IDENTIFIER_RE.fullmatch(v):
+            raise ValueError("charset/collation must contain only letters, digits, and underscores")
         return v
 
     # -- URL builder ---------------------------------------------------------

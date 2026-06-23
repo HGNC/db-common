@@ -2,10 +2,27 @@
 
 import threading
 
-from sqlalchemy import create_engine, StaticPool
+from sqlalchemy import create_engine, StaticPool, event
 from sqlalchemy.engine import Engine
 
 from db_common.settings import DatabaseSettings
+
+
+def _set_connection_charset(dbapi_connection, charset: str, collation: str | None = None) -> None:
+    """Run ``SET NAMES <charset>`` (optionally ``COLLATE <collation>``) on a raw
+    DBAPI connection.
+
+    Called from a SQLAlchemy ``connect`` event listener so it runs once per
+    physical DBAPI connection (covering pooled connections). MySQL-specific.
+    """
+    statement = f"SET NAMES {charset}"
+    if collation is not None:
+        statement += f" COLLATE {collation}"
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute(statement)
+    finally:
+        cursor.close()
 
 
 class EngineFactory:
@@ -58,4 +75,18 @@ class EngineFactory:
             kwargs["pool_recycle"] = self._settings.pool_recycle
             kwargs["pool_pre_ping"] = self._settings.pool_pre_ping
 
-        return create_engine(url, **kwargs)
+        engine = create_engine(url, **kwargs)
+
+        # MySQL connections enforce the configured charset on every physical
+        # DBAPI connection via the `connect` event. Other drivers are unaffected.
+        if self._settings.driver.startswith("mysql"):
+
+            @event.listens_for(engine, "connect")
+            def _on_connect(dbapi_connection, connection_record):
+                _set_connection_charset(
+                    dbapi_connection,
+                    self._settings.charset,
+                    self._settings.collation,
+                )
+
+        return engine

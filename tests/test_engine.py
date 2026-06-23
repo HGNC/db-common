@@ -1,11 +1,11 @@
 """T4: Tests for EngineFactory — thread-safe singleton engine creation from settings."""
 
 import threading
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sqlalchemy import StaticPool, text
 
-from db_common.engine import EngineFactory
+from db_common.engine import EngineFactory, _set_connection_charset
 from db_common.settings import DatabaseSettings
 
 
@@ -27,6 +27,20 @@ def _postgresql_settings(**overrides) -> DatabaseSettings:
         "driver": "postgresql+psycopg",
         "host": "localhost",
         "port": 5432,
+        "username": "testuser",
+        "password": "testpass",
+        "database": "testdb",
+    }
+    defaults.update(overrides)
+    return DatabaseSettings(**defaults)
+
+
+def _mysql_settings(**overrides) -> DatabaseSettings:
+    """Create DatabaseSettings configured for a (fake) MySQL connection."""
+    defaults = {
+        "driver": "mysql+pymysql",
+        "host": "localhost",
+        "port": 3306,
         "username": "testuser",
         "password": "testpass",
         "database": "testdb",
@@ -199,3 +213,104 @@ class TestPoolConfiguration:
             assert "pool_size" not in kwargs
             assert "max_overflow" not in kwargs
             assert kwargs["poolclass"] is StaticPool
+
+
+# ===================================================================
+# Test: MySQL charset enforcement (SET NAMES on connect)
+# ===================================================================
+
+
+class TestCharsetEnforcement:
+    """EngineFactory enforces `SET NAMES <charset>` on MySQL connect events.
+
+    PostgreSQL and SQLite register no connect listener — the charset field is
+    simply ignored for them.
+    """
+
+    # -- (a) the module-level helper issues the right statement -------------
+
+    def test_set_connection_charset_runs_set_names(self):
+        conn = Mock()
+        _set_connection_charset(conn, "utf8mb4")
+        conn.cursor.assert_called_once()
+        cursor = conn.cursor.return_value
+        cursor.execute.assert_called_once_with("SET NAMES utf8mb4")
+        cursor.close.assert_called_once()
+
+    def test_set_connection_charset_without_collation_no_collate(self):
+        conn = Mock()
+        _set_connection_charset(conn, "utf8mb4")
+        executed = conn.cursor.return_value.execute.call_args[0][0]
+        assert "COLLATE" not in executed
+
+    # -- (b) collation is appended as ` COLLATE <collation>` ----------------
+
+    def test_set_connection_charset_with_collation(self):
+        conn = Mock()
+        _set_connection_charset(conn, "utf8mb4", collation="utf8mb4_unicode_ci")
+        cursor = conn.cursor.return_value
+        cursor.execute.assert_called_once_with("SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci")
+        cursor.close.assert_called_once()
+
+    # -- (c) a MySQL EngineFactory registers a `connect` listener -----------
+
+    def test_mysql_factory_registers_connect_listener(self):
+        sentinel = object()
+        settings = _mysql_settings()
+        factory = EngineFactory(settings)
+        with patch("db_common.engine.create_engine", return_value=sentinel) as mock_create, \
+             patch("db_common.engine.event") as mock_event:
+            factory.get_engine()
+            mock_create.assert_called_once()
+            # A `connect` listener was registered against the created engine.
+            connect_calls = [
+                call for call in mock_event.listens_for.call_args_list
+                if len(call.args) >= 2 and call.args[1] == "connect"
+            ]
+            assert len(connect_calls) == 1
+            assert connect_calls[0].args[0] is sentinel
+
+    def test_mysql_factory_listener_calls_set_names_with_settings_charset(self):
+        """The registered connect handler enforces the configured charset/collation."""
+        sentinel = object()
+        settings = _mysql_settings(charset="latin1", collation="latin1_swedish_ci")
+        factory = EngineFactory(settings)
+        with patch("db_common.engine.create_engine", return_value=sentinel), \
+             patch("db_common.engine.event") as mock_event:
+            factory.get_engine()
+            # event.listens_for(...) is used as a decorator — the handler is the
+            # single positional return value passed back to the decorator call.
+            decorator = mock_event.listens_for.return_value
+            assert decorator.call_count == 1
+            handler = decorator.call_args[0][0]
+
+            fake_dbapi_conn = Mock()
+            handler(fake_dbapi_conn, Mock())
+            fake_dbapi_conn.cursor.return_value.execute.assert_called_once_with(
+                "SET NAMES latin1 COLLATE latin1_swedish_ci"
+            )
+
+    # -- (d) PostgreSQL and SQLite register NO `connect` listener -----------
+
+    def test_postgresql_factory_registers_no_connect_listener(self):
+        settings = _postgresql_settings()
+        factory = EngineFactory(settings)
+        with patch("db_common.engine.create_engine", return_value=object()), \
+             patch("db_common.engine.event") as mock_event:
+            factory.get_engine()
+            connect_calls = [
+                call for call in mock_event.listens_for.call_args_list
+                if len(call.args) >= 2 and call.args[1] == "connect"
+            ]
+            assert connect_calls == []
+
+    def test_sqlite_factory_registers_no_connect_listener(self):
+        factory = EngineFactory(_sqlite_settings())
+        with patch("db_common.engine.create_engine", return_value=object()), \
+             patch("db_common.engine.event") as mock_event:
+            factory.get_engine()
+            connect_calls = [
+                call for call in mock_event.listens_for.call_args_list
+                if len(call.args) >= 2 and call.args[1] == "connect"
+            ]
+            assert connect_calls == []

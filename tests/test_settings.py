@@ -195,6 +195,39 @@ class TestCharset:
         assert "charset=" not in url_str
         assert "collation=" not in url_str
 
+    # -- format validation (fail-fast on misconfiguration) -----------------
+    # charset/collation are interpolated into `SET NAMES` (MySQL DBAPIs don't
+    # bind the charset/collation name as a parameter), so anything outside the
+    # identifier alphabet must be rejected at config-load — not surface as an
+    # opaque SQL syntax error at connect time.
+
+    def test_charset_rejects_sql_injection_style_value(self):
+        with pytest.raises(ValidationError):
+            _make_settings(charset="utf8mb4; DROP TABLE x")
+
+    def test_charset_rejects_whitespace(self):
+        with pytest.raises(ValidationError):
+            _make_settings(charset="utf8 mb4")
+
+    def test_charset_rejects_empty_string(self):
+        with pytest.raises(ValidationError):
+            _make_settings(charset="")
+
+    def test_collation_rejects_quote_semicolon_value(self):
+        with pytest.raises(ValidationError):
+            _make_settings(collation="utf8mb4'; --")
+
+    def test_collation_allows_none(self):
+        """collation is Optional — None must still pass validation."""
+        settings = _make_settings(collation=None)
+        assert settings.collation is None
+
+    def test_charset_accepts_real_mysql_identifiers(self):
+        """Regression: real charset/collation names are alphanumeric + underscore."""
+        settings = _make_settings(charset="utf8mb3", collation="utf8mb4_0900_ai_ci")
+        assert settings.charset == "utf8mb3"
+        assert settings.collation == "utf8mb4_0900_ai_ci"
+
 
 # ===================================================================
 # Test: validation errors on missing required fields for non-SQLite
