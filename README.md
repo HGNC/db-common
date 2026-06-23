@@ -346,7 +346,7 @@ assert health_check(engine) is True
 
 ```bash
 cd db_common
-uv sync                                    # install dev extras (pytest, ruff, mypy, …)
+uv sync --extra dev                        # install dev extras (pytest, ruff, mypy, …)
 uv run pytest                              # full suite
 uv run pytest tests/test_session.py -v     # one module
 uv run ruff check .                        # lint
